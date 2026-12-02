@@ -37,7 +37,7 @@ Parts are referred to by part number throughout; this table gives each one's job
 | **AO3400A** (power board) | N-MOSFET: power board PSU-present detector that drives Q4 (Q5) | In power-board schematic |
 | **BZT52C12V** | 12 V Zener: power board gate-source clamp for the 6S FETs (U1) | In power-board schematic |
 | **SMCJ30A-TR** (×2) | TVS diode, 30 V standoff: power board surge clamp on each input (D1 PSU, D2 6S) | In power-board schematic |
-| Littelfuse **01550900M** (×2) | SMD fuse: power board, one per input (FH1 PSU, FH2 6S) | In power-board schematic; rating to confirm |
+| Littelfuse **01550900M** (×2) | SMD fuse holder (8 A max): power board, one per input (FH1 PSU, FH2 6S) | In power-board schematic; fuses not yet chosen |
 
 ## 1. Product goals
 
@@ -107,31 +107,49 @@ Discussed input protection/components:
 
 ### Power board schematic (as drawn, 2026-09-30)
 
-The KiCad 10 project is `Hardware/Power Board/Quadstor Power Board/`. Its parts were imported from LCSC with the EasyEDA importer into the project-local `EasyEDA.kicad_sym` / `EasyEDA.pretty` libraries. All 19 footprints are on a **45 × 45 mm, 2-layer** board outline (imported from DXF), with no tracks or copper zones yet.
+The KiCad 10 project is `Hardware/Power Board/Quadstor Power Board/`. Its parts were imported from LCSC with the EasyEDA importer into the project-local `EasyEDA.kicad_sym` / `EasyEDA.pretty` libraries. Passives (resistors and capacitors) are imported only to get the right package footprint, and their values are then edited by hand. For passives, the **Value field and footprint are authoritative**, and the imported part number and LCSC number mean nothing. Boards are hand-assembled from the schematic, not ordered as PCBA. All 19 footprints are on a **45 × 45 mm, 2-layer** board outline (imported from DXF), with no tracks or copper zones yet.
 
 | Ref | Part (LCSC) | Function |
 |---|---|---|
-| FH1, FH2 | Littelfuse 01550900M SMD fuse (C108518) | Input fuses: FH1 on `VPSU`, FH2 on `VBAT` (6S/XT60). Current rating not yet recorded. |
+| FH1, FH2 | Littelfuse 01550900M SMD **fuse holder** (C108518), 8 A / 125 V max | Fuse holders: FH1 on `VPSU`, FH2 on `VBAT` (6S/XT60). The fuses themselves are a separate part and their rating isn't chosen yet. |
 | D1, D2 | SMCJ30A-TR TVS diode (C1975473) | Surge clamps: D1 on `VPSU_Protected`, D2 on the fused 6S node |
-| C1, C2 | 1 µF 100 V X7R 1206 (C91151) | C1 on `VPSU_Protected`, C2 on `VOUT` |
+| C1, C2 | 1 µF, 1206 | C1 on `VPSU_Protected`, C2 on `VOUT`. Voltage rating and dielectric not recorded; use ≥50 V X7R. |
 | Q1 | AOD409 P-MOSFET (C36220) | PSU path switch: source `VPSU_Protected`, drain `VOUT`. Gate is biased by the R1/R2 divider to Vgs ≈ −VPSU/2. |
 | Q2, Q3 | AOD409 P-MOSFET (C36220) | 6S path, back-to-back with common sources. Q2 drain on the fused battery, Q3 drain on `VOUT`. |
 | U1 | BZT52C12V 12 V Zener (C5182293) | Clamps the 6S FETs' gate (`VBAT_Gate`) to 12 V below their common source |
 | Q4 | 2SA1213-Y PNP transistor (C396014) | When on, shorts `VBAT_Gate` to the common source, turning the 6S path off |
 | Q5 | AO3400A N-MOSFET (C20917) | PSU-present detector: gate from the R6/R7 divider on `VPSU_Protected`; pulls Q4's base low through R4 |
-| R1–R7 | Labeled "220k"; library part is RC0402FR-071KL (C106235) | Gate/bias dividers and pull-downs (see finding 3) |
+| R1–R7 | 220 kΩ, 0402 | Gate/bias dividers and pull-downs |
 
 **Intended operation:** with the PSU present, Q1 conducts and Q5 turns Q4 on, which holds the 6S FETs off, so the PSU has priority. With the PSU absent, Q5 and Q4 are off, and R3 pulls `VBAT_Gate` low (clamped by U1), turning Q2/Q3 on. Back-to-back Q2/Q3 block current in both directions when off.
 
 Not yet in the schematic: input/output **connectors** (XT60, PSU input, output to the charger board; the nets are global labels only), the `VSENSE` divider, and the duplicate GND pins of the board interface.
 
-**Review findings (Claude, from a netlist exported with kicad-cli on 2026-09-30; verify before layout):**
+**Review findings (Claude, from a kicad-cli netlist export, 2026-09-30, extended 2026-10-01; verify before layout).** Checked and correct: the footprint pinouts match the symbols for every diode and transistor; Q2/Q3 are correctly oriented back-to-back; the U1 Zener faces the right way; and a reversed 6S pack forward-biases D2 and blows FH2, which is acceptable crowbar protection.
 
-1. **Q2's gate is unconnected** (ERC net `unconnected-(Q2-G-Pad1)`). A third `VBAT_Gate` label exists but isn't attached. Without the gate, Q2 conducts only through its body diode or turns on unpredictably, and the 6S path can't block reverse current. Connect Q2's gate to `VBAT_Gate`.
-2. **Q1 doesn't block backfeed into the PSU, and the PSU-detect can be fooled.** Q1's body diode conducts from drain to source (`VOUT` → `VPSU_Protected`). When running from the 6S pack with the PSU off, the pack feeds the PSU output through that diode. That also lifts `VPSU_Protected` to about VOUT − 0.7 V, which turns Q5 → Q4 on and shuts the 6S path off. The likely result is the battery path oscillating or failing to stay on. Fixing this needs a PSU-side switch that blocks in both directions (for example a back-to-back pair or an ideal-diode controller), or a PSU-present signal taken upstream of anything `VOUT` can back-drive.
-3. **The resistor value doesn't match the part.** All seven resistors say **220k**, but their library part and LCSC number are **RC0402FR-071KL, which is 1 kΩ**. A BOM ordered by LCSC number would fit 1 kΩ. R1/R2 would then draw ~12 mA from 24 V and dissipate ~0.14 W each, above a 0402's typical 1/16 W rating. Pick a real 220 kΩ 0402 part and LCSC number.
-4. **The TVS doesn't protect the BQ25792 charge IC's 30 V absolute maximum.** The SMCJ30A has a 30 V standoff, 33.3 V minimum breakdown, and ~48 V clamping at rated current (typical datasheet values). It catches large surges but lets `VOUT` exceed 30 V during a spike. This matches the reasoning behind "no per-lane TVS" in §4. Hot-plug ringing still needs scoping, and possibly a lower-voltage clamp or a soft-start/inrush limiter.
-5. **Q5's gate margin is thin.** The R6/R7 divider gives VGS = VPSU/2, which is 12 V at 24 V. The AO3400A's gate rating is ±12 V (verify; datasheet not in repo), so a Mean Well PSU trimmed up, or a spike, overstresses it. Use a lower divider ratio (for example 220k over 100k) or a Zener clamp.
+The current estimates below assume 4 lanes × 17.4 V × 2 A = 139 W out, about 155 W in at ~90% efficiency. That is **~6.5 A from the 24 V PSU** and **~7.5–8.5 A from a 6S pack** near the end of its discharge (18–21 V).
+
+*Will not work as drawn:*
+
+1. **Q2's gate is unconnected** (ERC net `unconnected-(Q2-G-Pad1)`). A third `VBAT_Gate` label exists but isn't attached. In battery mode the whole input current then flows through Q2's body diode, about 0.8 V × 8 A ≈ 6 W in one TO-252, and Q2 can't be relied on to block. Connect Q2's gate to `VBAT_Gate`.
+2. **Battery mode can't stay on, because `VOUT` back-drives the PSU-present detector.** Q1's source is on the PSU side, so its body diode conducts from `VOUT` to `VPSU_Protected`. Once the 6S path powers `VOUT`, `VPSU_Protected` rises to about VOUT − 0.7 V. That also biases Q1 fully on, so `VPSU_Protected` ≈ `VOUT`. Q5 then "sees a PSU," turns Q4 on, and shuts the 6S path off. The expected result is oscillation, or Q3 sitting half-on and overheating. The pack also back-feeds the PSU's output.
+3. **The PSU-present threshold is about 2–3 V, not about 20 V.** Q5 turns on when VPSU/2 exceeds its ~1 V gate threshold. When the PSU is plugged in, the 6S path is cut off while the PSU is still ramping at a few volts. `VOUT` then collapses until the PSU reaches full voltage, which takes tens of ms for a Mean Well. On unplugging, the battery doesn't take over until `VPSU` has decayed to ~2–3 V. Either way the lanes and logic brown out at every handover. Also, with the PSU between ~3 V and `VOUT`, Q1 is on and conducts backward.
+
+   **Suggested fix for findings 2 and 3:** use a priority power-path controller such as the **LTC4417** (3-input prioritized PowerPath controller, 2.5–36 V). It has a resistor-set undervoltage/overvoltage window per input, break-before-make switching, and back-to-back P-FET drive. A discrete alternative is a back-to-back FET pair on the PSU path too, with a real threshold detector (for example a TL431, or a Zener in series with Q5's gate) set near 20–22 V with hysteresis.
+
+*Ratings and protection:*
+
+4. **The FH1/FH2 parts are fuse holders, not fuses, and are limited to 8 A.** That is at or below the estimated battery-mode current, leaving no margin, and the earlier 15 A fuse plan can't fit. Choose fuses that fit this holder, or move to a larger fuse/holder sized for ~10 A.
+5. **Conduction losses in the AOD409 P-MOSFETs are high.** RDS(on) is ≤40 mΩ at VGS = −10 V and rises ~1.5× when hot. That is about 1.7 W in Q1 at 6.5 A, and about 2.6 W *each* in Q2 and Q3 at 8 A, roughly 5 W for the battery path. That's too much for TO-252s on a 45 × 45 mm 2-layer board. Use ≤5–10 mΩ FETs (or an N-FET ideal-diode/power-path controller), and give the FETs large copper pours.
+6. **The TVS doesn't protect the BQ25792 charge IC's 30 V absolute maximum.** The SMCJ30A has a 30 V standoff, 33.3 V minimum breakdown, and ~48 V clamping at rated current. It catches big surges but lets `VOUT` exceed 30 V during a spike. Scope hot-plug ringing, and consider a lower clamp or soft-start/inrush limiting. An LTC4417-class controller's OV threshold also helps here.
+7. **Q5's gate is at its limit.** VGS = VPSU/2 is 12 V at 24 V, and the AO3400A is rated ±12 V absolute maximum, so a trimmed-up PSU or a spike overstresses it. Use a lower divider ratio (for example 220k over 100k) or a Zener clamp. This goes away if finding 3 is redesigned.
+8. **There's no undervoltage cutoff for the 6S pack.** Nothing disconnects a depleted field pack, so the charger will drain it below a safe voltage. At minimum, firmware must stop all lanes when `VSENSE` drops below a 6S cutoff (about 3.3–3.5 V/cell, 19.8–21 V). A hardware UV disconnect is better, because the logic keeps drawing from the pack even with the lanes stopped.
+9. **There's almost no bulk capacitance on `VOUT`.** It has only C2 (1 µF), while the earlier plan called for 100 µF. Add roughly 100–220 µF (35–50 V electrolytic/polymer) for hold-up during switchover and to damp cable ringing. C1/C2 also need a ≥50 V rating.
+
+*Smaller items:*
+
+10. **The board draws standby current.** The bias network draws ~0.1 mA from the pack in battery mode and ~0.2 mA from the 6S pack while the PSU runs the board. There's also no on/off control: a plugged-in 6S pack always powers the charger.
+11. **Still missing:** connectors, the `VSENSE` divider, and copper. At 6–8 A on 2 layers, use pours or traces several mm wide, and plan thermal relief for the FETs.
 
 **Important:** Do not assume the power board provides a regulated 24 V output. The charger must tolerate the actual selected input voltage and transients. Absolute maximum is **not** a recommended continuous design target. Check the chosen IC's recommended operating range, transient headroom, TVS coordination, and hot-plug behavior before powering a prototype.
 
@@ -371,7 +389,7 @@ Prefer current-limited bench supplies and a battery simulator / resistive test f
 
 | Stage | Deliverable | State |
 |---|---|---|
-| Power board | PSU-priority selection, XT60 backup, protected `VOUT`, `VSENSE` | Schematic drawn (2026-09-30); 5 review findings to fix (§3); connectors and `VSENSE` not yet drawn; PCB outline only, unrouted |
+| Power board | PSU-priority selection, XT60 backup, protected `VOUT`, `VSENSE` | Schematic drawn (2026-09-30); 11 review findings, 3 of which stop it working (§3); connectors and `VSENSE` not yet drawn; PCB outline only, unrouted |
 | Single-lane schematic | BQ25792 lane (JST-XH, sensing, four bleed paths, NTC) plus STM32G0B1 MCU, TCA9548A I²C mux, TPS54160A buck regulator for the logic supply, 0.92" OLED, USB-C, SWD pads, buttons, buzzer, LEDs | Next milestone; ICs selected, schematic not started |
 | Single-lane PCB | Assemble and test at low current | Planned |
 | Firmware bring-up | Read charger registers, measure cell taps, control charge and bleed paths | Planned |
@@ -388,7 +406,7 @@ Prefer current-limited bench supplies and a battery simulator / resistive test f
 - **Logic supply:** buck directly to 3.3 V, or buck to 5 V plus LDO (proposed); USB VBUS diode-OR yes or no.
 - **Display:** the final larger single OLED (size, resolution, controller, I²C vs SPI); the lane panel pixel size (proposed 128×24) so four tiles plus the header fit; the I²C mux channel map (proposed ch0–3 lanes).
 - **Protection:** battery temperature sensing, independent overvoltage cutoff, connector current rating, thermal sensors, fault thresholds, and charge enable interlocks.
-- **Power board:** the schematic and part numbers are now in the repo (§3). Before layout, fix the unconnected Q2 gate, the backfeed path through Q1 / false PSU detection, the 220k vs 1 kΩ resistor mismatch, and Q5's gate margin. Also decide whether the SMCJ30A TVS diodes are enough given they clamp above 30 V, add the connectors and the `VSENSE` divider, and record the fuse rating. Test results are still needed.
+- **Power board:** the schematic and part numbers are now in the repo (§3). Before layout, fix the unconnected Q2 gate, the backfeed and false PSU detection through Q1, and the ~2–3 V PSU-present threshold. Decide whether to keep the discrete circuit or move to a priority power-path controller (for example LTC4417). Also resolve the 8 A fuse-holder limit, FET conduction losses, the SMCJ30A TVS clamping above 30 V, the missing 6S undervoltage cutoff, and the missing bulk capacitance, and add the connectors and the `VSENSE` divider. Test results are still needed.
 - **Physical design:** OLED and connector part numbers, board dimensions, cooling/enclosure, PCB stackup, exact BOM, and firmware repository/toolchain.
 
 ## 10. Handoff instructions for contributors and agents
@@ -455,7 +473,9 @@ Newest first. Status is **Decided** (the owner chose it), **Proposed** (recommen
 
 | Date | Decision | Status | Reasoning / notes |
 |---|---|---|---|
-| 2026-09-30 | Power board schematic: AOD409 P-MOSFET PSU switch (Q1); back-to-back AOD409 6S path (Q2/Q3) with BZT52C12V gate clamp; 2SA1213-Y PNP + AO3400A N-MOSFET PSU-present override; SMCJ30A TVS and 01550900M fuse on each input; 45 × 45 mm 2-layer outline | Decided (owner's schematic); fixes pending | Implements PSU priority with the 6S path off when the PSU is present. The netlist review in §3 found an unconnected Q2 gate, backfeed through Q1's body diode that can also falsely trigger PSU detection, 220k-labeled resistors whose part number is 1 kΩ, a TVS that clamps above 30 V, and thin Q5 gate margin. |
+| 2026-10-01 | Extended power board review (§3): FH1/FH2 are 8 A fuse holders, not fuses; AOD409 losses ~5 W in the battery path at 8 A; PSU-present threshold is ~2–3 V, so every handover browns out; no 6S undervoltage cutoff; no bulk capacitance on `VOUT`. LTC4417 priority PowerPath controller suggested as a replacement for the discrete circuit. | Proposed (fixes pending owner decision) | Based on ~6.5 A PSU / ~8 A depleted-6S input current for 139 W out. AOD409 (≤40 mΩ, ±20 V VGS) and AO3400A (±12 V VGS) ratings checked against published datasheets. |
+| 2026-10-01 | Passives (R/C) documented by value and package only; imported LCSC/part numbers on passives are footprint placeholders | Decided | The owner hand-assembles from the schematic and imports LCSC parts only to get the package. Clear or correct the passive LCSC fields before a public release so assembly-service orders don't pick wrong values. |
+| 2026-09-30 | Power board schematic: AOD409 P-MOSFET PSU switch (Q1); back-to-back AOD409 6S path (Q2/Q3) with BZT52C12V gate clamp; 2SA1213-Y PNP + AO3400A N-MOSFET PSU-present override; SMCJ30A TVS and 01550900M fuse on each input; 45 × 45 mm 2-layer outline | Decided (owner's schematic); fixes pending | Implements PSU priority with the 6S path off when the PSU is present. The netlist review in §3 found an unconnected Q2 gate, backfeed through Q1's body diode that can also falsely trigger PSU detection, a TVS that clamps above 30 V, and thin Q5 gate margin. |
 | 2026-09-30 | AO3401A bleed-switch figures verified against the datasheet | Verified | ±12 V V_GS confirmed, so the 5.1 V Zener gate clamp remains necessary; 60 mΩ max at −4.5 V; I_DSS ≤ 1 µA at 25 °C. |
 | 2026-09-30 | Project tracked in git and published to github.com/ItsReckliss/Quadstor, with a KiCad `.gitignore` | Decided | Lock files, backups, autosaves, and per-user `.kicad_prl` view settings are excluded. |
 | 2026-09-29 | TS: 5.23 kΩ REGN→TS, 30.1 kΩ TS→GND, 0603 10 kΩ NTC (B ≈ 3380–3435 K, 5%) next to the JST-XH. Fixed 10 kΩ if sensing is ever dropped. | Decided | TI typical-application divider (E96 values) keeps the datasheet's 0–60 °C / JEITA thresholds. Measures connector/board temperature, not the pack. |
