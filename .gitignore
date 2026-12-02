@@ -1,1 +1,6 @@
-printf '%s\n' '~*.lck' '*-backups/' 'fp-info-cache' '*.kicad_prl' '_autosave-*' > .gitignore
+# KiCad lock files, backups, caches, and per-user view settings
+~*.lck
+*-backups/
+fp-info-cache
+*.kicad_prl
+_autosave-*

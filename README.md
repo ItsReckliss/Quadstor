@@ -4,7 +4,7 @@
 
 This README captures the intended product, established design decisions, explored alternatives, and unresolved engineering work so contributors and coding agents can pick up the project without reconstructing earlier discussions.
 
-> **Status (30 September 2026):** The **power-source selection board schematic is drawn** (`Hardware/Power Board/Quadstor Power Board/`, 19 parts). Its parts are synced to a 45 × 45 mm, 2-layer PCB outline, but nothing is routed yet. A netlist review found **issues to fix before layout**, listed in [§3 Power board schematic](#power-board-schematic-as-drawn-2026-09-30). The project is a git repository published at [github.com/ItsReckliss/Quadstor](https://github.com/ItsReckliss/Quadstor). A **single-lane prototype** is the next hardware milestone before tiling the design four times. **BQ25792 (charge IC) is selected for the single-lane prototype**, with the **STM32G0B1 (microcontroller)** as the MCU. The BQ25713 (original charge controller) is kept as historical context and a fallback. No schematic, tested charging system, or firmware exists yet. Dated decisions are recorded in [§12 Decision log](#12-decision-log); datasheets are in `datasheets/`.
+> **Status (1 December 2026):** **Power board v1 is routed and has JLCPCB manufacturing files** (`Hardware/Power Board/Quadstor Power Board/`, 19 parts on a 45 × 45 mm, 2-layer board). **The schematic was not changed after the September review.** None of the review findings in [§3 Power board schematic](#power-board-schematic-as-drawn-2026-09-30) are fixed in v1, including the unconnected Q2 gate, **v1 has not been ordered.** The owner is correcting the schematic and PCB before ordering, and this section will be updated after that revision is reviewed. See [§3 Power board v1 layout](#power-board-v1-layout-2026-12-01). The project is a git repository published at [github.com/ItsReckliss/Quadstor](https://github.com/ItsReckliss/Quadstor). A **single-lane prototype** is the next hardware milestone before tiling the design four times. **BQ25792 (charge IC) is selected for the single-lane prototype**, with the **STM32G0B1 (microcontroller)** as the MCU. The BQ25713 (original charge controller) is kept as historical context and a fallback. No schematic, tested charging system, or firmware exists yet. Dated decisions are recorded in [§12 Decision log](#12-decision-log); datasheets are in `datasheets/`.
 
 ### Key parts at a glance
 
@@ -150,6 +150,19 @@ The current estimates below assume 4 lanes × 17.4 V × 2 A = 139 W out, about 1
 
 10. **The board draws standby current.** The bias network draws ~0.1 mA from the pack in battery mode and ~0.2 mA from the 6S pack while the PSU runs the board. There's also no on/off control: a plugged-in 6S pack always powers the charger.
 11. **Still missing:** connectors, the `VSENSE` divider, and copper. At 6–8 A on 2 layers, use pours or traces several mm wide, and plan thermal relief for the FETs.
+
+### Power board v1 layout (2026-12-01)
+
+Commit `f0ed3d7` ("Power Board v1 completed with manufacturing zip") routed the board and added JLCPCB output under `jlcpcb/`: Gerbers, drill files, `BOM-…csv`, `CPL-…csv`, and a zipped Gerber set. The schematic file is unchanged since `bb2ab3d` (2026-09-30).
+
+Layout as built (from the `.kicad_pcb` file and a kicad-cli DRC run with schematic parity, 2026-12-01):
+
+- **Copper:** 2 layers with a GND pour on both, plus 466 vias. The power paths (`VPSU`, `VBAT`, `VOUT`, GND, the fused 6S node) use 2.2–4.0 mm traces; signals are 0.2 mm. A few short 0.2 mm segments touch power nets, but they are inside FET pads or go to the small-signal parts. One 2.5 mm segment joins the Q2/Q3 sources. By IPC-2221 (1 oz outer layer), 8 A wants about 3.5 mm for a ~20 °C rise, so that segment runs warmer, which is acceptable on a short run.
+- **Off-board connections:** six 4 × 4 mm test-point pads (wire solder pads): `VPSU`, `VBAT`, `VOUT`, and 3× GND. They exist only on the PCB, not in the schematic. That is why DRC reports 6 "extra footprint" and 5 "duplicate footprint" (`REF**`) warnings. There's still no `VSENSE` pad.
+- **DRC:** 0 unconnected items. 13 violations: 7 silkscreen clipped by solder mask and 6 test-point footprints that differ from the library copy, all cosmetic. 11 schematic-parity warnings, all from the test pads.
+- **The Q2 gate is still unconnected on the PCB** (pad 1 on net `unconnected-(Q2-G-Pad1)`). **Bodge for v1:** run a short wire from Q2's gate leg (pin 1: the left leg when viewed from the top with the legs toward you; the right leg is the source) to any `VBAT_Gate` point: U1 pad 2 (the Zener's anode), R3, or Q3's gate. Without it, battery mode runs through Q2's body diode (finding 1).
+- **Findings 2–10 also carry over to v1.** On the bench, expect battery mode to fail or oscillate (finding 2) and expect brownouts at every PSU/battery handover (finding 3). Test with a current-limited supply standing in for the 6S pack, not a real pack.
+- The JLCPCB BOM lists the imported placeholder LCSC numbers for passives: C106235 is a **1 kΩ** part, but the resistors should be 220 kΩ. That doesn't matter for hand assembly. Fix or clear it before ordering assembly from JLCPCB (see §12, 2026-10-01).
 
 **Important:** Do not assume the power board provides a regulated 24 V output. The charger must tolerate the actual selected input voltage and transients. Absolute maximum is **not** a recommended continuous design target. Check the chosen IC's recommended operating range, transient headroom, TVS coordination, and hot-plug behavior before powering a prototype.
 
@@ -389,7 +402,7 @@ Prefer current-limited bench supplies and a battery simulator / resistive test f
 
 | Stage | Deliverable | State |
 |---|---|---|
-| Power board | PSU-priority selection, XT60 backup, protected `VOUT`, `VSENSE` | Schematic drawn (2026-09-30); 11 review findings, 3 of which stop it working (§3); connectors and `VSENSE` not yet drawn; PCB outline only, unrouted |
+| Power board | PSU-priority selection, XT60 backup, protected `VOUT`, `VSENSE` | v1 routed with JLCPCB files (2026-12-01). The schematic is unchanged, so all 11 review findings remain (3 stop it working), Not ordered; schematic and PCB corrections in progress before ordering. Wire pads exist on the PCB only; no `VSENSE` yet. |
 | Single-lane schematic | BQ25792 lane (JST-XH, sensing, four bleed paths, NTC) plus STM32G0B1 MCU, TCA9548A I²C mux, TPS54160A buck regulator for the logic supply, 0.92" OLED, USB-C, SWD pads, buttons, buzzer, LEDs | Next milestone; ICs selected, schematic not started |
 | Single-lane PCB | Assemble and test at low current | Planned |
 | Firmware bring-up | Read charger registers, measure cell taps, control charge and bleed paths | Planned |
@@ -438,9 +451,9 @@ Quadstor/
 └── images/
 ```
 
-The structure above is a **suggestion**. As of 2026-09-30, the repository contains:
+The structure above is a **suggestion**. As of 2026-12-01, the repository contains:
 
-- `README.md` and a `.gitignore`. The `.gitignore` excludes KiCad lock files (`~*.lck`), `*-backups/`, `fp-info-cache`, `*.kicad_prl`, and `_autosave-*`.
+- `README.md` and a `.gitignore`. **The `.gitignore` is currently broken:** it contains the literal `printf …` shell command, one line, rather than the patterns the command was meant to write. As a result, nothing is ignored, and commit `f0ed3d7` added 16 KiCad backup zips from `Quadstor Power Board-backups/` plus the per-user `.kicad_prl`. The intended patterns are `~*.lck`, `*-backups/`, `fp-info-cache`, `*.kicad_prl`, and `_autosave-*`, one per line.
 - `datasheets/` (see §11).
 - `Hardware/Power Board/Quadstor Power Board/`: the KiCad 10 power board project (schematic drawn, PCB outline placed), plus its project-local `EasyEDA.kicad_sym`, `EasyEDA.pretty`, and `EasyEDA.3dshapes` libraries.
 - `Hardware/Charge Board/` and `Hardware/Single Module (TEST)/` also exist locally but are empty. Git doesn't track empty folders, so they don't appear on GitHub yet.
@@ -473,6 +486,7 @@ Newest first. Status is **Decided** (the owner chose it), **Proposed** (recommen
 
 | Date | Decision | Status | Reasoning / notes |
 |---|---|---|---|
+| 2026-12-01 | Power board v1 routed (2-layer, GND pours both sides, 2.2–4 mm power traces, 4 × 4 mm wire pads) and JLCPCB Gerbers/BOM/CPL generated | Decided (owner) | Schematic unchanged since 2026-09-30, so all §3 review findings carry into v1. Q2's gate is unconnected on the PCB. Not ordered; the owner is correcting the schematic and PCB before ordering. |
 | 2026-10-01 | Extended power board review (§3): FH1/FH2 are 8 A fuse holders, not fuses; AOD409 losses ~5 W in the battery path at 8 A; PSU-present threshold is ~2–3 V, so every handover browns out; no 6S undervoltage cutoff; no bulk capacitance on `VOUT`. LTC4417 priority PowerPath controller suggested as a replacement for the discrete circuit. | Proposed (fixes pending owner decision) | Based on ~6.5 A PSU / ~8 A depleted-6S input current for 139 W out. AOD409 (≤40 mΩ, ±20 V VGS) and AO3400A (±12 V VGS) ratings checked against published datasheets. |
 | 2026-10-01 | Passives (R/C) documented by value and package only; imported LCSC/part numbers on passives are footprint placeholders | Decided | The owner hand-assembles from the schematic and imports LCSC parts only to get the package. Clear or correct the passive LCSC fields before a public release so assembly-service orders don't pick wrong values. |
 | 2026-09-30 | Power board schematic: AOD409 P-MOSFET PSU switch (Q1); back-to-back AOD409 6S path (Q2/Q3) with BZT52C12V gate clamp; 2SA1213-Y PNP + AO3400A N-MOSFET PSU-present override; SMCJ30A TVS and 01550900M fuse on each input; 45 × 45 mm 2-layer outline | Decided (owner's schematic); fixes pending | Implements PSU priority with the 6S path off when the PSU is present. The netlist review in §3 found an unconnected Q2 gate, backfeed through Q1's body diode that can also falsely trigger PSU detection, a TVS that clamps above 30 V, and thin Q5 gate margin. |
